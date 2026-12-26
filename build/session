@@ -1,0 +1,7 @@
+#!/bin/sh
+umask 077
+export GTK_THEME=Adwaita MOZ_ENABLE_WAYLAND=0 MOZ_X11_EGL=0
+xsetroot -solid '#15372e'
+xset s 300 300
+xfwm4 --compositor=off &
+exec python3 -u /opt/linden/desktop/desk.py

@@ -1,0 +1,60 @@
+name: Linden Live ISO
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.19.0
+      - name: Build the pinned offline applications
+        run: |
+          ./build/fetch-apps.sh
+          ./integrations/prepare.sh
+          cp out/apps.sha256 out/first-apps.sha256
+          ./integrations/prepare.sh
+          cmp out/first-apps.sha256 out/apps.sha256
+          ./ci/test-apps.sh
+      - name: Assemble twice in a fixed Debian environment and compare
+        run: ./ci/container.sh
+      - name: Install virtual firmware and emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y qemu-system-x86 ovmf
+      - name: Boot BIOS and UEFI without network access or a hard disk
+        run: |
+          python3 ci/boot.py
+          python3 ci/boot.py --uefi
+      - name: Save boot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: boot-evidence
+          path: |
+            out/*-serial.log
+            out/*.ppm
+            out/boot-report.txt
+            out/*-browser.png
+          if-no-files-found: ignore
+      - name: Save verified ISO and manifests
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linden-live-amd64
+          compression-level: 0
+          path: |
+            out/linden-live-amd64.iso
+            out/linden-live-amd64.iso.sha256
+            out/root.manifest
+            out/apps.sha256
+            out/debian-packages.tsv

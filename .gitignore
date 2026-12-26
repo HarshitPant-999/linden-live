@@ -1,0 +1,12 @@
+/out/
+/inputs/
+*.iso
+*.img
+*.bundle
+*.zip
+*.log
+*.pyc
+__pycache__/
+.env*
+.venv/
+node_modules/

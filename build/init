@@ -1,0 +1,55 @@
+#!/bin/sh
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts /dev/shm /run/udev /run/user/1000 /tmp/.X11-unix /tmp/.ICE-unix /var/log
+mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+chmod 1777 /tmp /tmp/.X11-unix /tmp/.ICE-unix /var/tmp
+hostname linden
+export LANG=C.UTF-8 TZ=UTC
+echo 'LINDEN: kernel running, no host disks mounted'
+ip link set lo up
+dbus-uuidgen --ensure=/etc/machine-id
+ln -s /etc/machine-id /var/lib/dbus/machine-id
+while read -r driver; do insmod "$driver" || echo "Driver skipped: $driver"; done < /etc/linden-drivers
+systemd-udevd --daemon
+udevadm trigger --type=subsystems --action=add
+udevadm trigger --type=devices --action=add
+udevadm settle --timeout=10
+# Mount only the explicitly named, read-only VM share, never a host disk.
+if grep -qw linden.share=1 /proc/cmdline; then
+    mount -t 9p -o trans=virtio,version=9p2000.L,ro,nosuid,nodev,noexec linden-docs /media/Library || echo 'No library share'
+fi
+export DISPLAY=:0 XAUTHORITY=/run/user/1000/Xauthority
+touch "$XAUTHORITY"
+chmod 600 "$XAUTHORITY"
+xauth -f "$XAUTHORITY" add :0 . "$(mcookie)" || poweroff -f
+chown -R 1000:1000 /run/user/1000 /home/live
+chmod 700 /run/user/1000 /home/live
+/usr/lib/xorg/Xorg :0 vt1 -nolisten tcp -noreset -auth "$XAUTHORITY" -logfile /var/log/Xorg.log &
+xpid=$!
+for i in $(seq 1 45); do
+    if xdpyinfo >/dev/null 2>&1; then break; fi
+    kill -0 "$xpid" 2>/dev/null || break
+    sleep 1
+done
+export USER=live LOGNAME=live HOME=/home/live SHELL=/bin/sh XDG_RUNTIME_DIR=/run/user/1000
+export XDG_DATA_DIRS=/usr/local/share:/usr/share XDG_CONFIG_DIRS=/etc/xdg
+export GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 PYTHONDONTWRITEBYTECODE=1
+cd /home/live
+user_run() { /usr/bin/setpriv --reuid=1000 --regid=1000 --groups=44,106 --no-new-privs "$@"; }
+if xdpyinfo >/dev/null 2>&1; then
+  echo 'LINDEN: X display ready'
+  user_run dbus-run-session -- /usr/bin/linden-session
+  result=$?
+  if [ "$result" = 0 ]; then poweroff -f; fi
+else
+  cat /var/log/Xorg.log
+fi
+echo 'LINDEN: recovery console, type exit to turn off'
+user_run setsid cttyhack /bin/sh </dev/tty1 >/dev/tty1 2>&1
+poweroff -f
+while :; do sleep 60; done
